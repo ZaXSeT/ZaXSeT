@@ -1,4 +1,4 @@
-Technology marks in languages*.svg and tools*.svg
+Technology marks in header*.svg, languages*.svg and tools*.svg
 
 Devicon  https://github.com/devicons/devicon
 Simple Icons  https://github.com/simple-icons/simple-icons

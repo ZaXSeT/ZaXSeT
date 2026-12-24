@@ -1,9 +1,9 @@
-<p><picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 640px), (prefers-reduced-motion: reduce) and (min-width: 768px) and (max-width: 960px)" srcset="./assets/header-compact-still.svg">
-  <source media="(prefers-reduced-motion: reduce)" srcset="./assets/header-still.svg">
-  <source media="(max-width: 640px), (min-width: 768px) and (max-width: 960px)" srcset="./assets/header-compact.svg">
-  <img src="./assets/header.svg" width="100%" alt="Zacky Setiawan — Full-stack web developer">
-</picture></p>
+<p><a href="https://www.linkedin.com/in/zackystwn/" title="View Zacky Setiawan on LinkedIn"><picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 640px), (prefers-reduced-motion: reduce) and (min-width: 768px) and (max-width: 960px)" srcset="./assets/header-compact-linkedin-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="./assets/header-linkedin-still.svg">
+  <source media="(max-width: 640px), (min-width: 768px) and (max-width: 960px)" srcset="./assets/header-compact-linkedin.svg">
+  <img src="./assets/header-linkedin.svg" width="100%" alt="Zacky Setiawan — Full-stack web developer · linkedin.com/in/zackystwn">
+</picture></a></p>
 
 I build web apps in **TypeScript**, script games in **Luau** and **GDScript**, and animate lyrics in **After Effects**.
 
