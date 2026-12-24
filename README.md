@@ -5,7 +5,7 @@
   <img src="./assets/header.svg" width="100%" alt="Zacky Setiawan — Full-stack web developer">
 </picture></p>
 
-Most of my web projects use **TypeScript** with **Next.js** or **SvelteKit**. I also script games in **Luau** and **GDScript** and animate lyrics in **After Effects**.
+I build web apps in **TypeScript**, script games in **Luau** and **GDScript**, and animate lyrics in **After Effects**.
 
 <p><a href="https://github.com/ZaXSeT#js-contribution-activity-description"><picture>
   <source media="(prefers-reduced-motion: reduce) and (max-width: 374px)" srcset="./assets/contributions-narrow-still.svg">
@@ -36,7 +36,7 @@ Most of my web projects use **TypeScript** with **Next.js** or **SvelteKit**. I 
 - **Web interfaces** · HTML, CSS, Svelte, Three.js, React Three Fiber, GSAP, Framer Motion, Leaflet
 - **Backend and data** · PL/pgSQL, Prisma, SQLite, Firestore, Upstash Redis, Socket.IO, Zod
 - **Mobile and desktop** · React Native, Expo, Capacitor, Electron, C#
-- **Games and video** · libGDX, Rojo, Godot shaders, FFmpeg
+- **Games and video** · Unity, libGDX, Rojo, Godot shaders, Premiere Pro, OBS Studio, FFmpeg
 - **Testing and quality** · Playwright, Vitest, Jest, ESLint, Prettier
 - **Build and automation** · PowerShell, shell scripts, npm, pnpm, Gradle, Vite, GitHub Actions
 - **Coding assistants** · Codex, Claude Code
