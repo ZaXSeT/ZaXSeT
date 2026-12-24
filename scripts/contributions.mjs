@@ -1,199 +1,187 @@
-// Render only what visitors can see on the public calendar. No API key is needed.
-// Run with Node 22 or newer. Pass the path to a saved public calendar for an offline build.
-import {readFile,writeFile,mkdir} from 'node:fs/promises'
-import {fileURLToPath} from 'node:url'
-import {resolve} from 'node:path'
+// Use only the logged-out contribution calendar. The Actions token is not
+// passed to the calendar endpoint. All counts and levels come from GitHub.
 import assert from 'node:assert/strict'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {tabby} from './tabby.mjs'
 
+const root = new URL('../', import.meta.url)
 const username = 'ZaXSeT'
-const source = 'https://github.com/users/' + username + '/contributions'
-const destination = fileURLToPath(new URL('../assets/',import.meta.url))
+const site = 'https://zaxset.github.io/ZaXSeT/'
+const dayMs = 86400000
+const dateISO = ms => new Date(ms).toISOString().slice(0, 10)
+const localToday = () => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Jakarta'}).format(new Date())
+const format = (date, options) => new Intl.DateTimeFormat('en-GB', {timeZone:'UTC', ...options}).format(new Date(date))
+const shortDate = day => format(day.date, {day:'numeric',month:'short',year:'numeric'})
+const tooltip = day => `${format(day.date, {weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${day.count} contribution${day.count === 1 ? '' : 's'}`
+const palette = ['#2d3d51','#a55b39','#d6783f','#ffab55','#ffe59a']
+const file = name => new URL(name,root)
 
-export async function publicCalendar(){
-  const res=await fetch(source,{
-    headers:{'User-Agent':username+'-profile-calendar','Accept-Language':'en-US','Accept':'text/html','Cache-Control':'no-cache'},
-    signal:AbortSignal.timeout(25000)
-  })
-  if(!res.ok)throw new Error('Calendar request failed ('+res.status+')')
-  return res.text()
-}
-
-export function parse(html){
-  const attrs=s=>Object.fromEntries([...s.matchAll(/([\w-]+)="([^"]*)"/g)].map(m=>[m[1],m[2]]))
-  const tips=new Map()
-  for(const [,raw,content] of html.matchAll(/<tool-tip\b([^>]+)>([^<]*)<\/tool-tip>/g)){
-    const label=content.trim().match(/^(No|[\d,]+) contributions? on /)
-    if(label)tips.set(attrs(raw).for,label[1]==='No'?0:Number(label[1].replaceAll(',','')))
+export function parseYear(html,year) {
+  const attributes = s => Object.fromEntries([...s.matchAll(/([\w-]+)="([^"]*)"/g)].map(m=>[m[1],m[2]]))
+  const tips = new Map()
+  for (const [,raw,copy] of html.matchAll(/<tool-tip\b([^>]+)>([^<]*)<\/tool-tip>/g)) {
+    const label=copy.trim().match(/^(No|[\d,]+) contributions? on /)
+    if(label)tips.set(attributes(raw).for,label[1]==='No'?0:Number(label[1].replaceAll(',','')))
   }
-  let days=[]
-  for(const [tag] of html.matchAll(/<td\b[^>]*\bdata-date="[^"]+"[^>]*>/g)){
-    const {'data-date':date,'data-level':level,id}=attrs(tag)
+  const days=[]
+  for (const [tag] of html.matchAll(/<td\b[^>]*\bdata-date="[^"]+"[^>]*>/g)) {
+    const {'data-date':date,'data-level':level,id}=attributes(tag)
     const count=tips.get(id)
     assert.match(date,/^\d{4}-\d\d-\d\d$/)
     assert.match(level,/^[0-4]$/)
-    assert.ok(Number.isSafeInteger(count)&&count>=0&&((count>0)===(Number(level)>0)),'Missing or inconsistent count for '+date)
+    assert.ok(Number.isSafeInteger(count)&&count>=0&&((count>0)===(Number(level)>0)), 'Invalid day '+date)
     days.push({date,count,level:Number(level)})
   }
   days.sort((a,b)=>a.date.localeCompare(b.date))
-  assert.ok(days.length>=364&&days.length<=373,'Unexpected calendar size. Keeping previous graphics.')
-  const start=Date.parse(days[0].date)
-  assert.equal(new Date(start).getUTCDay(),0)
-  days.forEach((d,i)=>assert.equal(Date.parse(d.date),start+i*86400000,'Unexpected gap in calendar'))
-  const sum=days.reduce((s,d)=>s+d.count,0)
+  const start = Date.UTC(year,0,1)
+  assert.equal(days.length, (Date.UTC(year+1,0,1)-start)/dayMs, 'Incomplete public calendar for '+year)
+  days.forEach((d,i)=>assert.equal(d.date,dateISO(start+i*dayMs),'Missing or duplicate date'))
   const header=html.match(/id="js-contribution-activity-description"[^>]*>\s*([\d,]+)\s+contributions?/i)
-  assert.ok(header&&Number(header[1].replaceAll(',',''))===sum,'Calendar and displayed total disagree')
-  return {days,sum,active:days.filter(d=>d.count).length}
+  assert.ok(header && Number(header[1].replaceAll(',',''))===days.reduce((s,d)=>s+d.count,0),'Calendar total mismatch')
+  return days
 }
 
-const ink=['#263342','#91503d','#cd7444','#ffa851','#ffe49a']
-const month=d=>new Date(d).toLocaleString('en-US',{month:'short',timeZone:'UTC'})
-const year=d=>d.slice(0,4)
-const text=(x,y,copy,size=20,fill='#b1becc',weight=450,anchor='start',extra='')=>
-  `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}" ${extra}>${copy}</text>`
-const box=(x,y,level,s=17)=>`<rect x="${x}" y="${y}" width="${s}" height="${s}" rx="4" fill="${ink[level]}"/>`
-
-// Small, hand-drawn tabby in side view. The head and eyes keep their position
-// while front and back paws move in opposite phases.
-const tabby=`<g class="direction">
-<g transform="translate(-39 -51) scale(3)" shape-rendering="crispEdges">
-  <g class="stepB" fill="#bf612d"><path d="M11 12h3v4h1v1h-4zM18 12h3v4h1v1h-4z"/></g>
-  <g class="body">
-    <g class="tail"><path fill="#e4873f" d="M9 9h-3V7H5V3H4V2H1v1H0v3h1v3h2v2h2v1h5z"/><path fill="#934127" d="M2 7h3v2H2zM5 10h2v2H5z"/><path fill="#ffe3a6" d="M1 2h3v1h1v2H0V3h1z"/></g>
-    <path fill="#ffad54" d="M7 8h2V7h11v2h2v4h-2v1H7z"/>
-    <path fill="#d1662d" d="M10 7h2v3h-2zM14 7h2v2h-2zM7 10h2v2H7z"/>
-    <path fill="#ffe5b3" d="M12 12h10v2H12z"/>
-    <path fill="#ffaf55" d="M16 1h1v1h1v1h2V2h1V1h1V0h1v4h1v1h1v3h1v2h-2v1h-2v1h-4v-1h-2v-1h-1V4h1z"/>
-    <path fill="#e76e39" d="M16 3h1v1h1v1h-2zM21 3h1V2h1v2h-2zM18 3h2v2h-2z"/>
-    <path fill="#ffe8bf" d="M22 8h4v2h-2v1h-2v1h-4v-1h2v-1h2z"/>
-    <path fill="#201e2a" d="M22 6h1v2h-1zM25 8h1v1h-1z"/>
-    <path fill="#0b1220" d="M14 5h1V3h1V2h2v2h-1v2h1v4h-4V6h-1V5z"/>
-    <path fill="#47536b" d="M14 5h1V3h1V2h1v2h-1v2h-2zM15 7h2v2h-2z"/>
-  </g>
-  <g class="stepA">
-    <path fill="#f39847" d="M7 12h4v4h1v1H7zM16 12h3v4h1v1h-4z"/>
-    <path fill="#ffe7bf" d="M7 16h5v1H7zM16 16h4v1h-4z"/>
-  </g>
-</g>
-<g transform="translate(59 -30)"><g class="fly">
-  <circle r="16" fill="url(#glow)"/><path fill="#fff7bc" d="M0 -8Q1 -1 7 0Q1 1 0 8Q-1 1 -7 0Q-1 -1 0 -8"/>
-  <circle cx="-11" cy="5" r="1.6" fill="#ffb562"/><circle cx="-18" cy="7" r="1.2" fill="#ffca73"/>
-</g></g>
-</g>`
-
-function motion(width,small,animated){
-  const a=small?79:94,b=width-80,t=small?16:32
-  const font='text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}'
-  const position='.walk{transform:translateX('+Math.round(width*.67)+'px)}'
-  if(!animated)return '<style>'+font+position+' .highlight{display:none}</style>'
-  return `<style>
-  ${font}
-  ${position}
-  .tail{transform-origin:9px 10px}
-  @keyframes walk{0%,100%{transform:translateX(${a}px)}48%,52%{transform:translateX(${b}px)}96%{transform:translateX(${a}px)}}
-  @keyframes turn{0%,100%{transform:scaleX(1)}50%{transform:scaleX(-1)}98%{transform:scaleX(1)}}
-  @keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-.7px)}}
-  @keyframes paws{0%,100%{transform:translate(-1px,0)}25%{transform:translate(0,-1.5px)}50%{transform:translate(1px,0)}75%{transform:translate(0,0)}}
-  @keyframes tail{0%,100%{transform:rotate(-10deg)}50%{transform:rotate(13deg)}}
-  @keyframes float{0%,100%{transform:translate(-2px,5px);opacity:.7}50%{transform:translate(2px,-6px);opacity:1}}
-  @media(prefers-reduced-motion:no-preference){
-    .walk{animation:walk ${t}s linear infinite;animation-delay:-${t*.27}s}
-    .direction{animation:turn ${t}s step-end infinite;animation-delay:-${t*.27}s}
-    .stepA,.stepB{animation:paws 640ms linear infinite}
-    .stepB{animation-delay:-320ms}
-    .body{animation:bounce 320ms linear infinite}
-    .tail{animation:tail 1.6s cubic-bezier(.77,0,.175,1) infinite}
-    .fly{animation:float 2s cubic-bezier(.77,0,.175,1) infinite}
-  }
-</style>`
-}
-export function render({days,sum,active},small=false,animated=true){
-  const narrow=small==='narrow'
-  const n=Math.ceil(days.length/7)
-  const w=narrow?474:small?680:1240,h=narrow?791:small?565:334
-  const first=days[0].date,last=days.at(-1).date
-  const dates=month(first)+' '+year(first)+' – '+month(last)+' '+year(last)
-  const heading=sum.toLocaleString('en-US')+' contributions'
-  const left=narrow?24:small?30:36
-  const range=`${first} to ${last}`
-  let body=text(left,narrow?45:small?50:53,heading,small?34:35,'#fff5e7',650,'start','letter-spacing="-.9"')
-  if(narrow){
-    body+=text(left,80,active+' active days',22,'#ffba75',550)
-    body+=text(w-left,80,dates,19,'#c7d1df',500,'end')
-    body+=text(110,762,'Less',21)
-    for(let i=0;i<5;i++)body+=box(173+25*i,746,i,19)
-    body+=text(315,762,'More',21)
-  }else if(!small){
-    body+=text(w-left,51,dates,23,'#c7d1df',500,'end')
-    body+=text(385,51,active+' active days',24,'#ffba75',550)
-    body+='<circle cx="361" cy="43" r="3" fill="#778296"/>'
-    body+=text(750,50,'Less',19,'#a9b7c9',450,'end')
-    for(let i=0;i<5;i++)body+=box(761+21*i,35,i)
-    body+=text(875,50,'More',19)
-  }else{
-    body+=text(w-left,49,active+' active days',25,'#c7d1df',500,'end')
-    body+=text(left,537,dates,22,'#bfccdb')
-    body+=text(379,537,'Less',21)
-    for(let i=0;i<5;i++)body+=box(435+23*i,521,i,18)
-    body+=text(w-left,537,'More',21,'#bfccdb',450,'end')
-  }
-  const rows=narrow?[0,Math.ceil(n/3),2*Math.ceil(n/3)]:small?[0,Math.ceil(n/2)]:[0]
-  const cols=small?rows[1]:n, step=21, size=17
-  const startX=small?78:Math.round((w-cols*step+4+38)/2)
-  let highlights=''
-  rows.forEach((from,r)=>{
-    const top=narrow?150+r*201:small?(r===0?124:327):126
-    const end=rows[r+1]??n
-    const span=(end-from)*step-4
-    const labels=[]
-    for(let week=from;week<end;week++){
-      const d=days[week*7].date
-      if(week===from||d.slice(5,7)!==days[(week-1)*7].date.slice(5,7))labels.push([week-from,month(d)])
-    }
-    if(labels.length>1&&labels[1][0]<3)labels.shift()
-    if(labels.length>1&&labels.at(-1)[0]>=end-from-1&&labels.at(-2)[0]>end-from-4)labels.pop()
-    for(const [col,label] of labels){
-      body+=text(Math.min(startX+col*step,startX+span-35),top+176,label,small?21:19,'#afbed0',500)
-    }
-    for(const [row,label] of [[1,'Mon'],[3,'Wed'],[5,'Fri']]){
-      body+=text(startX-13,top+row*step+15,label,small?20:18,'#aebcce',450,'end')
-    }
-    for(let i=from*7;i<Math.min(end*7,days.length);i++){
-      const d=days[i],x=startX+(Math.floor(i/7)-from)*step,y=top+i%7*step
-      body+=box(x,y,d.level)
-      if(d.level>0)highlights+=`<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="4"/>`
-    }
+async function readYear(year,today) {
+  const end = today.startsWith(String(year))?today:year+'-12-31'
+  const response=await fetch('https://github.com/users/'+username+'/contributions?to='+end,{
+    headers:{'User-Agent':'ZaXSeT-public-calendar','Accept-Language':'en-US','Accept':'text/html','Cache-Control':'no-cache'},
+    signal:AbortSignal.timeout(22000)
   })
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-labelledby="title desc">
-<title id="title">${heading} on ${active} active days</title>
-<desc id="desc">${username} on GitHub, ${range}. Dark squares have no contributions. Lighter amber squares show more contributions.</desc>
-${motion(w,small,animated)}
-<defs>
-  <linearGradient id="night" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0e1927"/><stop offset=".7" stop-color="#101c2a"/><stop offset="1" stop-color="#172333"/></linearGradient>
-  <radialGradient id="glow"><stop stop-color="#ffdf86" stop-opacity=".96"/><stop offset="1" stop-color="#fe9740" stop-opacity="0"/></radialGradient>
-  <linearGradient id="shine"><stop stop-color="#fff2bb" stop-opacity="0"/><stop offset=".5" stop-color="#fff2bb" stop-opacity=".28"/><stop offset="1" stop-color="#fff2bb" stop-opacity="0"/></linearGradient>
-  <clipPath id="active">${highlights}</clipPath>
-</defs>
-<rect x=".8" y=".8" width="${w-1.6}" height="${h-1.6}" rx="18" fill="url(#night)" stroke="#304055" stroke-width="1.6"/>
-${body}
-<g class="highlight" clip-path="url(#active)"><g class="walk"><rect x="-64" y="110" width="128" height="${h-120}" fill="url(#shine)"/></g></g>
-<g transform="translate(0 ${narrow?145:small?119:121})"><g class="walk">${tabby}</g></g>
-</svg>
-`
+  if(!response.ok)throw Error('Calendar request failed ('+response.status+')')
+  return parseYear(await response.text(),year)
 }
 
-export function graphics(data){
-  const graphs=[]
-  for(const [suffix,size] of [['',false],['-compact',true],['-narrow','narrow']]){
-    graphs.push(['contributions'+suffix+'.svg',render(data,size)])
-    graphs.push(['contributions'+suffix+'-still.svg',render(data,size,false)])
+// Align the first week with Sunday. A year-filtered request includes today's
+// public activity even when the default UTC calendar still ends yesterday.
+export async function calendar(today=localToday(),load=readYear) {
+  const end=Date.parse(today)
+  const start=end-(364+new Date(end).getUTCDay())*dayMs
+  const first=dateISO(start)
+  const years=[]
+  for(let y=new Date(start).getUTCFullYear(); y<=new Date(end).getUTCFullYear();y++)years.push(y)
+  const days=(await Promise.all(years.map(y=>load(y,today)))).flat().filter(d=>d.date>=first&&d.date<=today)
+  assert.equal(days[0].date,first)
+  assert.equal(days.at(-1).date,today)
+  assert.equal(days.length,365+new Date(end).getUTCDay())
+  days.forEach((d,i)=>assert.equal(d.date,dateISO(start+i*dayMs)))
+  const sum=days.reduce((s,d)=>s+d.count,0)
+  const active=days.filter(d=>d.count>0).length
+  const peak=days.reduce((best,d)=>d.count>=best.count?d:best)
+  return {first,last:today,sum,active,peak:peak.date,days}
+}
+
+const width=14, label=40, total=label+53*width
+const svg=(w,h,name,art)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"><title>${name}</title>${art}</svg>\n`
+const text=(x,y,s,px=12)=>`<text x="${x}" y="${y}" font-family="Segoe UI,Arial,sans-serif" font-size="${px}" font-weight="500" fill="#8594a8">${s}</text>`
+function catGraphic(still,scale=1){
+  const css=still?'':`<style>
+@media(prefers-reduced-motion:no-preference){
+.stepA,.stepB{animation:paws 600ms linear infinite}.stepB{animation-delay:-300ms}
+.body{animation:bounce 300ms linear infinite}.tail{transform-origin:9px 10px;animation:tail 1.5s ease-in-out infinite}
+.fly{animation:float 2s ease-in-out infinite}}
+@keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-.7px)}}
+@keyframes paws{0%,100%{transform:translate(-1px,0)}25%{transform:translate(0,-1.5px)}50%{transform:translate(1px,0)}75%{transform:translate(0,0)}}
+@keyframes tail{0%,100%{transform:rotate(-10deg)}50%{transform:rotate(13deg)}}
+@keyframes float{0%,100%{transform:translate(-2px,5px);opacity:.6}50%{transform:translate(2px,-6px);opacity:1}}
+</style>`
+  return `${css}<defs><radialGradient id="glow"><stop stop-color="#ffd966"/><stop offset="1" stop-color="#fe9740" stop-opacity="0"/></radialGradient></defs><g transform="scale(${scale})">${tabby}</g>`
+}
+function trail(data,still){
+  const peakIdx=data.days.findIndex(d=>d.date===data.peak)
+  const target=label+width*Math.floor(peakIdx/7)+width/2
+  const from=target<total/2?total-31:label+28
+  const face=from>target?-1:1
+  const stop=Math.min(total-30,Math.max(27,target))
+  const pause=stop-face*17
+  const cat=catGraphic(still,.69)
+  const styles=still?'':`<style>
+@media(prefers-reduced-motion:no-preference){
+.walk{animation:patrol 16s linear infinite}.face{animation:turn 16s step-end infinite}
+.jump{animation:jump 16s cubic-bezier(.32,0,.45,1) infinite}.heart{animation:heart 16s ease-in-out infinite}}
+@keyframes patrol{
+0%,7%,96%,100%{transform:translateX(${from}px)}
+40%,42%{transform:translateX(${pause}px)}
+45%,59%{transform:translateX(${stop}px)}
+62%{transform:translateX(${pause}px)}}
+@keyframes turn{0%,100%{transform:scaleX(${face})}55%{transform:scaleX(${-face})}98%{transform:scaleX(${face})}}
+@keyframes jump{0%,41%,45%,49%,53%,100%{transform:translateY(0)}43%,51%{transform:translateY(-10px)}}
+@keyframes heart{0%,44%,61%,100%{opacity:0;transform:translateY(3px)}48%,56%{opacity:1;transform:translateY(-3px)}}
+</style>`
+  return svg(total,65,'The cat visits the busiest day, '+shortDate(data.days[peakIdx]),`${styles}
+<path d="M${label} 57H${total}" stroke="#72859a" opacity=".32" stroke-dasharray="2 3"/>
+<path d="M${target-5} 58h10l-5 6Z" fill="#ee9342"/>
+<g transform="translate(0 54)"><g class="walk" style="transform:translateX(${stop}px)"><g class="face" style="transform:scaleX(${face})"><g class="jump">${cat}</g></g></g></g>
+<g transform="translate(${stop} 8)"><path class="heart" fill="#ff8a58" d="M0 6l-6-6v-3l2-2h2l2 2 2-2h2l2 2v3Z"/></g>`)
+}
+
+function months(data){
+  const labels=[]
+  for(let i=0;i<data.days.length;i+=7){
+    const day=data.days[i]
+    if(i===0||day.date.slice(5,7)!==data.days[i-7].date.slice(5,7))labels.push({week:i/7,month:format(day.date,{month:'short'})})
   }
-  return graphs
+  if(labels[1]?.week<3)labels.shift()
+  return svg(total,23,'Months',labels.map(d=>text(Math.min(total-24,label+d.week*width),16,d.month)).join(''))
 }
-async function generate(){
-  const data=parse(process.argv[2]?await readFile(process.argv[2],'utf8'):await publicCalendar())
-  const graphs=graphics(data)
-  await mkdir(destination,{recursive:true})
-  for(const [file,svg] of graphs)await writeFile(resolve(destination,file),svg)
-  console.log(`${data.sum} contributions, ${data.active} active days, ${data.days[0].date} through ${data.days.at(-1).date}`)
+
+export function block(data){
+  const peak=data.days.find(d=>d.date===data.peak)
+  const version=data.peak+'-'+data.first
+  const img=(filename,w,alt,tip='')=>`<img src="./assets/calendar/${filename}" width="${w}" align="middle" alt="${alt}"${tip?' title="'+tip+'"':''}>`
+  const motion=parts.map(([index,,w])=>`<a href="${site}" title="Explore the interactive contribution calendar"><picture><source media="(prefers-reduced-motion: reduce)" srcset="./assets/calendar/cat-${index}-still.svg?v=${version}">${img('cat-'+index+'.svg?v='+version,w,'Explore contributions')}</picture></a>`).join('')
+  const labels=parts.map(([index,,w])=>`<a href="${site}">${img('months-'+index+'.svg?v='+data.first,w,'Months')}</a>`).join('')
+  const rows=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((weekday,r)=>{
+    let line=`<a href="${site}">${img(weekday+'.svg',label,weekday)}</a>`
+    for(let i=r;i<data.days.length;i+=7){
+      const day=data.days[i], graphic=day.date===data.peak&&day.count>0?'peak':day.level
+      const description=tooltip(day)
+      line+=`<a href="${site}#${day.date}">${img(graphic+'.svg',width,shortDate(day)+' · '+day.count,description)}</a>`
+    }
+    if(r > (data.days.length-1)%7)line+=img('blank.svg',width,'')
+    return line
+  })
+  const header=`**${data.sum.toLocaleString('en-US')} contributions** · ${data.active} active days · [Explore ↗](${site})`
+  const caption=`<sub>${shortDate(data.days[0])} – ${shortDate(data.days.at(-1))} &nbsp; · &nbsp; Busiest day &nbsp; <a href="${site}#${peak.date}">${peak.count} on ${shortDate(peak)}</a></sub>`
+  const lines=[motion,...rows,labels].map(line=>`<span dir="ltr">${line}</span>`)
+  return [header,'',`<pre dir="rtl" align="center">${lines.join('\n')}</pre>`,'',caption].join('\n')
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await generate()
+
+// Keep the track and labels aligned with 14px cells when README images
+// would otherwise be individually shrunk by max-width on a phone.
+const parts=[[0,0,156],[1,156,156],[2,312,156],[3,468,156],[4,624,158]]
+function crop(image,offset,w){
+  return image.replace('width="'+total+'"','width="'+w+'"').replace('viewBox="0 0 '+total+' ','viewBox="'+offset+' 0 '+w+' ')
+}
+
+export async function publish(data) {
+  const readme=await readFile(file('README.md'),'utf8')
+  const pattern=/(<!-- calendar:start -->)[\s\S]*?(<!-- calendar:end -->)/
+  assert.ok(pattern.test(readme),'Missing calendar markers')
+  const body=readme.replace(pattern,(_,a,b)=>a+'\n\n'+block(data)+'\n\n'+b)
+  const assets={
+    'blank.svg':svg(14,16,'',''),
+    'peak.svg':svg(14,16,'Busiest day','<rect x="1" y="1" width="12" height="14" rx="3" fill="#ffde90"/><path d="M7 2.5 8.4 6 12 6.6 9.2 9l.8 3.5L7 10.6l-3 1.9.8-3.5L2 6.6 5.6 6Z" fill="#7e390e"/>')
+  }
+  for (const [index,offset,w] of parts){
+    assets['cat-'+index+'.svg']=crop(trail(data,false),offset,w)
+    assets['cat-'+index+'-still.svg']=crop(trail(data,true),offset,w)
+    assets['months-'+index+'.svg']=crop(months(data),offset,w)
+  }
+  palette.forEach((color,n)=>assets[n+'.svg']=svg(14,16,'Contribution level '+n,`<rect x="1" y="1" width="12" height="14" rx="3" fill="${color}"/>`))
+  for(const day of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']){
+    assets[day+'.svg']=svg(label,16,day,text(1,12,day))
+  }
+  await mkdir(file('assets/calendar/'),{recursive:true})
+  await mkdir(file('docs/'),{recursive:true})
+  for(const [name,art] of Object.entries(assets))await writeFile(file('assets/calendar/'+name),art)
+  await writeFile(file('docs/cat.svg'),svg(120,64,'Tabby',`<g transform="translate(42 58)">${catGraphic(false)}</g>`))
+  await writeFile(file('docs/activity.json'),JSON.stringify(data,null,0)+'\n')
+  await writeFile(file('README.md'),body)
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const data=await calendar()
+  await publish(data)
+  console.log(`${data.first} through ${data.last} · ${data.sum} public contributions · peak ${data.peak}`)
+}
